@@ -1,0 +1,6 @@
+streamlit>=1.30
+pandas>=2.0
+plotly>=5.0
+peewee>=3.16
+wikipedia-api>=0.6
+requests>=2.28
