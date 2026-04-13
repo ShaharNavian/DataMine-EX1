@@ -90,6 +90,28 @@ def calculate_damage(attacker: BattlePokemon, defender: BattlePokemon, conn: sql
     return damage, type_mult
 
 
+# ── DB reset (called at the start of every new game) ─────────────────────────
+
+def reset_db_for_new_game(conn: sqlite3.Connection) -> None:
+    """Remove cheat-inserted rows and restore original stats from the snapshot table."""
+    # Delete Pokémon that were inserted by cheats (not in the original dataset)
+    conn.execute(
+        "DELETE FROM pokemon WHERE id NOT IN (SELECT id FROM pokemon_original)"
+    )
+    # Restore stats for all original Pokémon that may have been modified
+    conn.execute("""
+        UPDATE pokemon
+        SET hp      = (SELECT hp      FROM pokemon_original o WHERE o.id = pokemon.id),
+            attack  = (SELECT attack  FROM pokemon_original o WHERE o.id = pokemon.id),
+            defense = (SELECT defense FROM pokemon_original o WHERE o.id = pokemon.id),
+            sp_atk  = (SELECT sp_atk  FROM pokemon_original o WHERE o.id = pokemon.id),
+            sp_def  = (SELECT sp_def  FROM pokemon_original o WHERE o.id = pokemon.id),
+            speed   = (SELECT speed   FROM pokemon_original o WHERE o.id = pokemon.id)
+        WHERE id IN (SELECT id FROM pokemon_original)
+    """)
+    conn.commit()
+
+
 # ── Cheat codes ───────────────────────────────────────────────────────────────
 
 def cheat_upupdowndown(conn: sqlite3.Connection, pokemon_name: str, battle_id: str) -> str:
@@ -106,23 +128,22 @@ def cheat_upupdowndown(conn: sqlite3.Connection, pokemon_name: str, battle_id: s
 
 
 def cheat_godmode(conn: sqlite3.Connection, pokemon_names: list[str], battle_id: str) -> str:
-    """GODMODE — sets Defense and Sp.Def to 999 for all listed Pokémon."""
+    """GODMODE — sets Defense and Sp.Def to 999 for all listed Pokémon (one log row each)."""
     for name in pokemon_names:
         conn.execute(
             "UPDATE pokemon SET defense = 999, sp_def = 999 WHERE LOWER(name) = LOWER(?)", (name,)
         )
-    conn.execute(
-        "INSERT INTO battle_log (battle_id, event_type, attacker, cheat_used, details) VALUES (?,?,?,?,?)",
-        (battle_id, "cheat", ",".join(pokemon_names), "GODMODE",
-         f"Defense/Sp.Def set to 999 for {pokemon_names}"),
-    )
+        conn.execute(
+            "INSERT INTO battle_log (battle_id, event_type, attacker, cheat_used, details) VALUES (?,?,?,?,?)",
+            (battle_id, "cheat", name, "GODMODE", f"Defense/Sp.Def → 999 for {name}"),
+        )
     conn.commit()
     return f"CHEAT: GODMODE activated! Defense & Sp.Def set to 999 for {', '.join(pokemon_names)}."
 
 
 def cheat_steal(conn: sqlite3.Connection, opponent_team: list[BattlePokemon],
                 player_team: list[BattlePokemon], battle_id: str) -> str:
-    """STEAL — copies the opponent's strongest Pokémon (by total stats) to your team via INSERT."""
+    """STEAL — copies the opponent's strongest Pokémon to your team via INSERT."""
     if not opponent_team:
         return "No opponent Pokémon to steal!"
     strongest = max(opponent_team, key=lambda p: p.attack + p.defense + p.sp_atk + p.speed)
@@ -137,11 +158,9 @@ def cheat_steal(conn: sqlite3.Connection, opponent_team: list[BattlePokemon],
     )
     conn.execute(
         "INSERT INTO battle_log (battle_id, event_type, attacker, cheat_used, details) VALUES (?,?,?,?,?)",
-        (battle_id, "cheat", strongest.name, "STEAL",
-         f"Copied {strongest.name} as {new_name} via INSERT"),
+        (battle_id, "cheat", new_name, "STEAL", f"Inserted copy of {strongest.name}"),
     )
     conn.commit()
-    # Add to player team in memory
     stolen = load_pokemon_by_name(conn, new_name, owner="Player")
     if stolen:
         player_team.append(stolen)
@@ -149,7 +168,7 @@ def cheat_steal(conn: sqlite3.Connection, opponent_team: list[BattlePokemon],
 
 
 def cheat_legendary(conn: sqlite3.Connection, player_team: list[BattlePokemon], battle_id: str) -> str:
-    """LEGENDARY — inserts a custom overpowered Pokémon into the DB."""
+    """LEGENDARY — inserts a custom 999-stat Pokémon into the DB."""
     ultra_name = "ULTRA_CHEAT_MON"
     conn.execute(
         """INSERT OR REPLACE INTO pokemon
@@ -159,31 +178,29 @@ def cheat_legendary(conn: sqlite3.Connection, player_team: list[BattlePokemon], 
     )
     conn.execute(
         "INSERT INTO battle_log (battle_id, event_type, attacker, cheat_used, details) VALUES (?,?,?,?,?)",
-        (battle_id, "cheat", ultra_name, "LEGENDARY",
-         "Inserted custom 999-stat Pokémon via INSERT"),
+        (battle_id, "cheat", ultra_name, "LEGENDARY", "Inserted 999-stat Pokémon"),
     )
     conn.commit()
     ultra = load_pokemon_by_name(conn, ultra_name, owner="Player")
     if ultra:
         player_team.append(ultra)
-    return f"CHEAT: {ultra_name} (all stats 999) inserted into the database and added to your team!"
+    return f"CHEAT: {ultra_name} (all stats 999) inserted and added to your team!"
 
 
 def cheat_nerf(conn: sqlite3.Connection, opponent_team: list[BattlePokemon], battle_id: str) -> str:
-    """NERF — reduces all opponent stats by 50% via UPDATE."""
-    names = [p.name for p in opponent_team]
-    for name in names:
+    """NERF — halves all opponent stats via UPDATE (one log row per Pokémon)."""
+    for p in opponent_team:
         conn.execute(
             """UPDATE pokemon
                SET hp=MAX(1,hp/2), attack=MAX(1,attack/2), defense=MAX(1,defense/2),
                    sp_atk=MAX(1,sp_atk/2), sp_def=MAX(1,sp_def/2), speed=MAX(1,speed/2)
                WHERE LOWER(name)=LOWER(?)""",
-            (name,),
+            (p.name,),
         )
-    conn.execute(
-        "INSERT INTO battle_log (battle_id, event_type, cheat_used, details) VALUES (?,?,?,?)",
-        (battle_id, "cheat", "NERF", f"All opponent stats halved: {names}"),
-    )
+        conn.execute(
+            "INSERT INTO battle_log (battle_id, event_type, attacker, cheat_used, details) VALUES (?,?,?,?,?)",
+            (battle_id, "cheat", p.name, "NERF", f"All stats halved for {p.name}"),
+        )
     conn.commit()
     return f"CHEAT: NERF applied! All opponent stats halved in the database."
 

@@ -189,20 +189,24 @@ elif section == "B · SQL Query Panel":
     }
 
     PLACEHOLDER = "— pick one —"
-    selected_example = st.selectbox(
-        "Load an example query", [PLACEHOLDER] + list(EXAMPLES.keys()),
-        key="b_example_select",
-    )
 
-    # When the dropdown changes to a real example, overwrite the text area content
-    prev_example = st.session_state.get("b_prev_example", PLACEHOLDER)
-    if selected_example != PLACEHOLDER and selected_example != prev_example:
-        st.session_state["b_sql_text"] = EXAMPLES[selected_example]
-    st.session_state["b_prev_example"] = selected_example
+    # Callback fires between runs (before the widget is re-drawn), so it is
+    # safe to write back to the widget's own key here.
+    def _load_example():
+        chosen = st.session_state["b_example_select"]
+        if chosen != PLACEHOLDER:
+            st.session_state["b_sql_text"] = EXAMPLES[chosen]
+            st.session_state["b_example_select"] = PLACEHOLDER  # reset dropdown
 
-    # Initialise text area session state if not set yet
     if "b_sql_text" not in st.session_state:
         st.session_state["b_sql_text"] = ""
+
+    st.selectbox(
+        "Load an example query",
+        [PLACEHOLDER] + list(EXAMPLES.keys()),
+        key="b_example_select",
+        on_change=_load_example,
+    )
 
     sql_input = st.text_area(
         "SQL Query",

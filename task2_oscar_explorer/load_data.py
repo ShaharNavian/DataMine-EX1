@@ -53,15 +53,6 @@ def load(filepath: str) -> None:
                     category_cache[cat_name] = cat
                 cat = category_cache[cat_name]
 
-                # --- Person (nominee) ---
-                person_name = (row.get("name") or row.get("Name") or "").strip()
-                person = None
-                if person_name:
-                    if person_name not in person_cache:
-                        p, _ = Person.get_or_create(name=person_name)
-                        person_cache[person_name] = p
-                    person = person_cache[person_name]
-
                 # --- Film ---
                 film_name = (row.get("film") or row.get("Film") or row.get("nominee") or "").strip()
                 if not film_name:
@@ -75,16 +66,30 @@ def load(filepath: str) -> None:
                 winner_raw = (row.get("winner") or row.get("Winner") or "False").strip()
                 winner = winner_raw.lower() in ("true", "1", "yes", "winner")
 
-                Nomination.create(
-                    ceremony=cer,
-                    category=cat,
-                    person=person,
-                    film=film,
-                    winner=winner,
-                )
-                rows_loaded += 1
-                if rows_loaded % 500 == 0:
-                    print(f"  Loaded {rows_loaded:,} nominations …", end="\r")
+                # --- Person(s) ---
+                # Group nominations use "/" to separate names (e.g. sound mixing,
+                # visual effects).  Split so each person gets their own record.
+                raw_name = (row.get("name") or row.get("Name") or "").strip()
+                individual_names = [n.strip() for n in raw_name.split("/") if n.strip()] if raw_name else [None]
+
+                for person_name in individual_names:
+                    person = None
+                    if person_name:
+                        if person_name not in person_cache:
+                            p, _ = Person.get_or_create(name=person_name)
+                            person_cache[person_name] = p
+                        person = person_cache[person_name]
+
+                    Nomination.create(
+                        ceremony=cer,
+                        category=cat,
+                        person=person,
+                        film=film,
+                        winner=winner,
+                    )
+                    rows_loaded += 1
+                    if rows_loaded % 500 == 0:
+                        print(f"  Loaded {rows_loaded:,} nominations …", end="\r")
 
     print(f"\nDone! {rows_loaded:,} nominations loaded.")
 

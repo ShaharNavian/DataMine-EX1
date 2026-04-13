@@ -27,25 +27,40 @@ CREATE TABLE IF NOT EXISTS pokemon (
     sp_def      INTEGER NOT NULL,
     speed       INTEGER NOT NULL,
     generation  INTEGER NOT NULL,
-    legendary   INTEGER NOT NULL DEFAULT 0   -- 0/1 bool
+    legendary   INTEGER NOT NULL DEFAULT 0
 );
 
--- type effectiveness: attacker_type vs defender_type → multiplier (stored *10 to stay integer)
--- e.g. multiplier=20 means 2× damage, 5 means 0.5×, 0 means immune
+-- Read-only snapshot of original stats; never modified by cheats.
+-- Used to restore the DB at the start of each new game.
+CREATE TABLE IF NOT EXISTS pokemon_original (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT    NOT NULL UNIQUE,
+    type1       TEXT    NOT NULL,
+    type2       TEXT,
+    hp          INTEGER NOT NULL,
+    attack      INTEGER NOT NULL,
+    defense     INTEGER NOT NULL,
+    sp_atk      INTEGER NOT NULL,
+    sp_def      INTEGER NOT NULL,
+    speed       INTEGER NOT NULL,
+    generation  INTEGER NOT NULL,
+    legendary   INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS type_effectiveness (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     attacker_type   TEXT NOT NULL,
     defender_type   TEXT NOT NULL,
-    multiplier_x10  INTEGER NOT NULL,   -- actual multiplier × 10
+    multiplier_x10  INTEGER NOT NULL,
     UNIQUE(attacker_type, defender_type)
 );
 
--- battle history for cheat audit
+-- One row per event: attacks, faints, wins, and one row per cheat per Pokémon.
 CREATE TABLE IF NOT EXISTS battle_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     battle_id   TEXT NOT NULL,
     turn        INTEGER,
-    event_type  TEXT,   -- 'attack', 'cheat', 'faint', 'win'
+    event_type  TEXT,       -- 'attack' | 'cheat' | 'faint' | 'win'
     attacker    TEXT,
     defender    TEXT,
     damage      INTEGER,
@@ -53,19 +68,6 @@ CREATE TABLE IF NOT EXISTS battle_log (
     details     TEXT,
     ts          TEXT DEFAULT (datetime('now'))
 );
-
--- Cheat audit view: pokemon whose stats exceed natural dataset maximums
-CREATE VIEW IF NOT EXISTS cheat_audit AS
-SELECT p.name,
-       p.hp, p.attack, p.defense, p.sp_atk, p.sp_def, p.speed,
-       (SELECT MAX(hp)     FROM pokemon WHERE name != p.name) AS max_natural_hp,
-       CASE WHEN p.hp     > (SELECT MAX(hp)     FROM pokemon WHERE name != p.name) THEN 1 ELSE 0 END AS hp_cheated,
-       CASE WHEN p.attack > (SELECT MAX(attack) FROM pokemon WHERE name != p.name) THEN 1 ELSE 0 END AS atk_cheated,
-       CASE WHEN p.defense> (SELECT MAX(defense)FROM pokemon WHERE name != p.name) THEN 1 ELSE 0 END AS def_cheated,
-       CASE WHEN p.sp_atk > (SELECT MAX(sp_atk) FROM pokemon WHERE name != p.name) THEN 1 ELSE 0 END AS spatk_cheated,
-       CASE WHEN p.sp_def > (SELECT MAX(sp_def) FROM pokemon WHERE name != p.name) THEN 1 ELSE 0 END AS spdef_cheated,
-       CASE WHEN p.speed  > (SELECT MAX(speed)  FROM pokemon WHERE name != p.name) THEN 1 ELSE 0 END AS spd_cheated
-FROM pokemon p;
 """
 
 # Simplified type effectiveness table (Fire > Grass > Water > Fire + many others)
@@ -215,6 +217,12 @@ def main():
     print(f"Loading {args.csv} …")
     n = load_pokemon(conn, args.csv)
     print(f"  {n} Pokémon loaded.")
+
+    print("Copying snapshot into pokemon_original …")
+    conn.execute("DELETE FROM pokemon_original")
+    conn.execute("INSERT INTO pokemon_original SELECT * FROM pokemon")
+    conn.commit()
+    print("  Done.")
 
     print("Seeding type effectiveness table …")
     seed_type_effectiveness(conn)

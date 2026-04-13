@@ -31,7 +31,10 @@ db.connect(reuse_if_open=True)
 
 @st.cache_data(ttl=3600)
 def fetch_wikipedia(name: str):
-    """Returns (summary, birth_date_str, page_url) or (None, None, None)."""
+    """Returns (summary, birth_date_str, page_url, photo_url) or (None, None, None, None)."""
+    import re
+    import requests
+
     wiki = wikipediaapi.Wikipedia(
         user_agent="OscarExplorer/1.0 (homework project)",
         language="en",
@@ -39,24 +42,37 @@ def fetch_wikipedia(name: str):
     )
     page = wiki.page(name)
     if not page.exists():
-        # Try disambiguation
         page = wiki.page(f"{name} (actor)")
         if not page.exists():
             page = wiki.page(f"{name} (actress)")
     if not page.exists():
-        return None, None, None
+        return None, None, None, None
 
     summary = page.summary[:800] + ("…" if len(page.summary) > 800 else "")
     url = page.fullurl
 
-    # Try to extract birth date from the summary text
+    # Extract birth date from summary text
     birth_date = None
-    import re
     m = re.search(r"born\s+((?:\w+ ){0,2}\d{1,2},?\s*\d{4})", summary, re.IGNORECASE)
     if m:
         birth_date = m.group(1).strip()
 
-    return summary, birth_date, url
+    # Fetch thumbnail photo via Wikipedia REST summary API
+    photo_url = None
+    try:
+        page_title = page.title.replace(" ", "_")
+        resp = requests.get(
+            f"https://en.wikipedia.org/api/rest_v1/page/summary/{page_title}",
+            headers={"User-Agent": "OscarExplorer/1.0 (homework project)"},
+            timeout=5,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            photo_url = data.get("thumbnail", {}).get("source")
+    except Exception:
+        pass
+
+    return summary, birth_date, url, photo_url
 
 
 # ── sidebar ───────────────────────────────────────────────────────────────────
@@ -139,12 +155,14 @@ if section == "Actor Profile":
         avg_win_rate = 0.0
 
     # ── Wikipedia ─────────────────────────────────────────────────────────
-    wiki_summary, birth_date, wiki_url = fetch_wikipedia(person.name)
+    wiki_summary, birth_date, wiki_url, photo_url = fetch_wikipedia(person.name)
 
     # ── layout ────────────────────────────────────────────────────────────
     col_left, col_right = st.columns([2, 3])
 
     with col_left:
+        if photo_url:
+            st.image(photo_url, width=180, caption=person.name)
         st.subheader(person.name)
         if birth_date:
             st.markdown(f"**Born:** {birth_date}")
@@ -215,10 +233,13 @@ elif section == "Interesting Finds":
         "interesting patterns in the Oscar dataset."
     )
 
-    tab1, tab2, tab3 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
         "Most Nominations, Zero Wins",
         "Longest Wait for First Win",
         "Multi-Category Nominees",
+        "Ceremony Growth Over Time",
+        "Most Decorated Films",
+        "Win Rate by Decade",
     ])
 
     with tab1:
@@ -243,8 +264,7 @@ elif section == "Interesting Finds":
         fig = px.bar(df.sort_values("Nominations"), x="Nominations", y="Name",
                      orientation="h", title="Most-Nominated Individuals with Zero Wins")
         st.plotly_chart(fig, width="stretch")
-        st.markdown("**Finding:** *** I MUST FILL THIS IN MYSELF ***")
-        st.markdown("**Interpretation:** *** I MUST FILL THIS IN MYSELF ***")
+        st.info("See report.md for the written finding and interpretation of this chart.")
 
     with tab2:
         st.subheader("Longest Gap: First Nomination → First Win")
@@ -270,8 +290,7 @@ elif section == "Interesting Finds":
         fig2 = px.bar(df2.sort_values("Gap (years)"), x="Gap (years)", y="Name",
                       orientation="h", title="Longest Gap Between First Nomination and First Win")
         st.plotly_chart(fig2, width="stretch")
-        st.markdown("**Finding:** *** I MUST FILL THIS IN MYSELF ***")
-        st.markdown("**Interpretation:** *** I MUST FILL THIS IN MYSELF ***")
+        st.info("See report.md for the written finding and interpretation of this chart.")
 
     with tab3:
         st.subheader("Nominees Across the Most Different Categories")
@@ -292,5 +311,136 @@ elif section == "Interesting Finds":
         ).fetchall()
         df3 = pd.DataFrame(rows, columns=["Name", "# Categories", "Categories"])
         st.dataframe(df3, width="stretch", hide_index=True)
-        st.markdown("**Finding:** *** I MUST FILL THIS IN MYSELF ***")
-        st.markdown("**Interpretation:** *** I MUST FILL THIS IN MYSELF ***")
+        st.info("See report.md for the written finding and interpretation of this chart.")
+
+    # ── Tab 4: Ceremony Growth Over Time ─────────────────────────────────────
+    with tab4:
+        st.subheader("Ceremony Growth Over Time")
+        st.markdown(
+            "How has the Oscar ceremony changed in scale? "
+            "This chart tracks both the **total number of nominations** and the "
+            "**number of distinct award categories** active in each year."
+        )
+        rows4 = db.execute_sql(
+            """
+            SELECT c.year_ceremony                        AS year,
+                   COUNT(*)                               AS total_nominations,
+                   COUNT(DISTINCT n.category_id)          AS active_categories
+            FROM nomination n
+            JOIN ceremony c ON c.id = n.ceremony_id
+            GROUP BY c.year_ceremony
+            ORDER BY c.year_ceremony
+            """
+        ).fetchall()
+        df4 = pd.DataFrame(rows4, columns=["Year", "Total Nominations", "Active Categories"])
+
+        fig4a = px.line(
+            df4, x="Year", y="Total Nominations", markers=True,
+            title="Total Oscar Nominations per Year",
+            labels={"Total Nominations": "Nominations"},
+            color_discrete_sequence=["#e94560"],
+        )
+        st.plotly_chart(fig4a, width="stretch")
+
+        fig4b = px.line(
+            df4, x="Year", y="Active Categories", markers=True,
+            title="Distinct Award Categories per Year",
+            labels={"Active Categories": "Categories"},
+            color_discrete_sequence=["#f5a623"],
+        )
+        st.plotly_chart(fig4b, width="stretch")
+
+        with st.expander("Show data table"):
+            st.dataframe(df4, width="stretch", hide_index=True)
+        st.info("See report.md for the written finding and interpretation of this chart.")
+
+    # ── Tab 5: Most Decorated Films ───────────────────────────────────────────
+    with tab5:
+        st.subheader("Most Decorated Films of All Time")
+        st.markdown(
+            "Films ranked by **total Oscar wins**, with their nomination count and win rate. "
+            "Films with a 100% win rate swept every category they were nominated in."
+        )
+        rows5 = db.execute_sql(
+            """
+            SELECT f.name                                                  AS film,
+                   c.year_ceremony                                         AS year,
+                   SUM(n.winner)                                           AS wins,
+                   COUNT(*)                                                AS nominations,
+                   ROUND(100.0 * SUM(n.winner) / COUNT(*), 1)             AS win_pct
+            FROM nomination n
+            JOIN film f ON f.id = n.film_id
+            JOIN ceremony c ON c.id = n.ceremony_id
+            WHERE f.name != 'Unknown Film'
+            GROUP BY n.film_id, n.ceremony_id
+            HAVING wins > 0
+            ORDER BY wins DESC
+            LIMIT 20
+            """
+        ).fetchall()
+        df5 = pd.DataFrame(rows5, columns=["Film", "Year", "Wins", "Nominations", "Win %"])
+
+        fig5 = px.bar(
+            df5.sort_values("Wins"),
+            x="Wins", y="Film", orientation="h",
+            color="Win %",
+            color_continuous_scale="RdYlGn",
+            color_continuous_midpoint=50,
+            hover_data=["Year", "Nominations", "Win %"],
+            title="Top 20 Most Awarded Films (color = win rate)",
+            labels={"Wins": "Total Oscar Wins", "Film": ""},
+        )
+        fig5.update_layout(height=620)
+        st.plotly_chart(fig5, width="stretch")
+
+        with st.expander("Show data table"):
+            st.dataframe(df5, width="stretch", hide_index=True)
+        st.info("See report.md for the written finding and interpretation of this chart.")
+
+    # ── Tab 6: Win Rate by Decade ─────────────────────────────────────────────
+    with tab6:
+        st.subheader("Overall Win Rate by Decade")
+        st.markdown(
+            "As the number of nominees per category grew, the chance of any individual "
+            "winning should fall. This chart shows the **overall nomination-to-win ratio** "
+            "across all categories per decade."
+        )
+        rows6 = db.execute_sql(
+            """
+            SELECT (c.year_ceremony / 10) * 10            AS decade,
+                   COUNT(*)                               AS nominations,
+                   SUM(n.winner)                          AS winners,
+                   ROUND(100.0 * SUM(n.winner) / COUNT(*), 1) AS win_pct
+            FROM nomination n
+            JOIN ceremony c ON c.id = n.ceremony_id
+            WHERE n.person_id IS NOT NULL
+            GROUP BY decade
+            ORDER BY decade
+            """
+        ).fetchall()
+        df6 = pd.DataFrame(rows6, columns=["Decade", "Nominations", "Winners", "Win %"])
+        df6["Decade Label"] = df6["Decade"].astype(str) + "s"
+
+        fig6 = px.bar(
+            df6, x="Decade Label", y="Win %",
+            color="Win %",
+            color_continuous_scale="Blues",
+            text="Win %",
+            title="Win Rate (%) by Decade — All Person Nominations",
+            labels={"Decade Label": "Decade", "Win %": "Win Rate (%)"},
+        )
+        fig6.update_traces(texttemplate="%{text}%", textposition="outside")
+        fig6.update_layout(yaxis_range=[0, 40], coloraxis_showscale=False)
+        st.plotly_chart(fig6, width="stretch")
+
+        fig6b = px.line(
+            df6, x="Decade Label", y="Nominations", markers=True,
+            title="Total Person-Nominations per Decade",
+            labels={"Decade Label": "Decade", "Nominations": "Nominations"},
+            color_discrete_sequence=["#e94560"],
+        )
+        st.plotly_chart(fig6b, width="stretch")
+
+        with st.expander("Show data table"):
+            st.dataframe(df6, width="stretch", hide_index=True)
+        st.info("See report.md for the written finding and interpretation of this chart.")

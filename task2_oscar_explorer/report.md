@@ -71,6 +71,45 @@ See `app.py` — "Multi-Category Nominees" tab.
 
 ---
 
+### Find 4 — Ceremony Growth Over Time
+
+**Finding:**
+*** I MUST FILL THIS IN MYSELF ***
+
+**How I found it:**
+See `app.py` — "Ceremony Growth Over Time" tab. Query groups nominations by `year_ceremony` and counts total nominations and distinct `category_id`s per year.
+
+**Why it's interesting:**
+*** I MUST FILL THIS IN MYSELF ***
+
+---
+
+### Find 5 — Most Decorated Films
+
+**Finding:**
+*** I MUST FILL THIS IN MYSELF ***
+
+**How I found it:**
+See `app.py` — "Most Decorated Films" tab. Query groups nominations by film and ceremony, sums wins, and computes win rate.
+
+**Why it's interesting:**
+*** I MUST FILL THIS IN MYSELF ***
+
+---
+
+### Find 6 — Win Rate by Decade
+
+**Finding:**
+*** I MUST FILL THIS IN MYSELF ***
+
+**How I found it:**
+See `app.py` — "Win Rate by Decade" tab. Query groups all person-nominations by decade and computes the win percentage.
+
+**Why it's interesting:**
+*** I MUST FILL THIS IN MYSELF ***
+
+---
+
 ## 6. Bonus — "Did You Know?" Feature
 
 The Actor Profile page includes a "Did You Know?" box that:
