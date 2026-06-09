@@ -135,4 +135,7 @@ The "Did You Know?" box is computed every time you open a profile. A raw SQL que
 
 ## 7. Screenshots
 
-*(Add screenshots of the running app here)*
+![img.png](img.png) 
+![img_1.png](img_1.png)
+![img_2.png](img_2.png)
+![img_3.png](img_3.png)
